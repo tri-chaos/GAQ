@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ギターシンセ・コンバーター</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0b0e14;
+            color: #e2e8f0;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        .font-mono-num {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* カスタムスライダー（Androidでタッチしやすい大きめ設計） */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+            height: 36px;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 8px;
+            border-radius: 9999px;
+            background: #1e293b;
+            border: 1px solid #334155;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 26px;
+            width: 26px;
+            border-radius: 50%;
+            background: #06b6d4;
+            border: 3px solid #cffafe;
+            margin-top: -10px;
+            box-shadow: 0 0 12px rgba(6, 182, 212, 0.7);
+            transition: transform 0.1s;
+        }
+        input[type="range"]::-webkit-slider-thumb:active {
+            transform: scale(1.15);
+        }
+        /* エフェクターペダル風の微細な質感 */
+        .pedal-card {
+            background: linear-gradient(145deg, #131823, #0f131c);
+            box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        }
+        .led-glow {
+            box-shadow: 0 0 12px #10b981, 0 0 24px #10b981;
+        }
+        .led-off {
+            box-shadow: inset 0 1px 3px rgba(0,0,0,0.8);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-start p-4 pb-10 select-none">
+
+    <!-- メインコンテナ（スマホで片手操作しやすい幅） -->
+    <div class="w-full max-w-md flex flex-col gap-4">
+
+        <!-- ヘッダー -->
+        <header class="flex items-center justify-between px-1 pt-1">
+            <div>
+                <h1 class="text-xl font-extrabold tracking-tight text-white flex items-center gap-2">
+                    <span class="w-3 h-3 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
+                    Guitar Synth
+                </h1>
+                <p class="text-xs text-slate-400">単音リアルタイム音源コンバーター</p>
+            </div>
+            <!-- 動作インジケーターLED -->
+            <div class="flex items-center gap-2 bg-slate-900/90 px-3 py-1.5 rounded-full border border-slate-800">
+                <div id="statusLed" class="w-2.5 h-2.5 rounded-full bg-slate-700 led-off transition-all duration-200"></div>
+                <span id="statusText" class="text-[11px] font-bold text-slate-400 tracking-wider">STANDBY</span>
+            </div>
+        </header>
+
+        <!-- ハウリング防止の注意書き -->
+        <div class="bg-amber-500/10 border border-amber-500/40 rounded-xl p-3 flex items-start gap-2.5">
+            <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+            </svg>
+            <p class="text-xs text-amber-200 font-semibold leading-relaxed">
+                ※ハウリング防止のため、必ずイヤホン・ヘッドホンを装着してご使用ください。
+            </p>
+        </div>
+
+        <!-- ディスプレイ部（音名・周波数・波形・レベルメーター） -->
+        <section class="pedal-card rounded-2xl border border-slate-800/80 p-4 flex flex-col gap-3">
+            
+            <!-- 音名と周波数の表示 -->
+            <div class="flex items-end justify-between bg-slate-950/80 rounded-xl p-4 border border-slate-800/80 relative overflow-hidden">
+                <div class="absolute inset-0 bg-gradient-to-br from-cyan-500/5 to-transparent pointer-events-none"></div>
+                <div>
+                    <span class="text-[10px] font-bold tracking-widest text-slate-500 uppercase block mb-1">Detected Note</span>
+                    <div id="noteDisplay" class="text-5xl font-extrabold font-mono-num text-slate-600 tracking-tight transition-colors duration-75">--</div>
+                </div>
+                <div class="text-right">
+                    <span class="text-[10px] font-bold tracking-widest text-slate-500 uppercase block mb-1">Frequency</span>
+                    <div class="flex items-baseline justify-end gap-1">
+                        <span id="freqDisplay" class="text-2xl font-bold font-mono-num text-slate-500">0.0</span>
+                        <span class="text-xs text-slate-500 font-semibold">Hz</span>
+                    </div>
+                    <div id="synthFreqDisplay" class="text-[11px] font-mono-num text-cyan-500/70 mt-0.5">OUT: -- Hz</div>
+                </div>
+            </div>
+
+            <!-- リアルタイム波形Canvas -->
+            <div class="w-full h-24 bg-slate-950 rounded-xl border border-slate-800/80 overflow-hidden relative">
+                <canvas id="waveformCanvas" class="w-full h-full block"></canvas>
+                <div class="absolute top-1.5 left-2.5 text-[10px] font-semibold text-slate-500 tracking-wider">WAVEFORM / PITCH</div>
+            </div>
+
+            <!-- 入力レベルメーター（しきい値ライン付き） -->
+            <div class="flex flex-col gap-1">
+                <div class="flex justify-between text-[11px] font-semibold text-slate-400">
+                    <span>入力音量 (RMS)</span>
+                    <span id="rmsValueText" class="font-mono-num text-slate-300">0.000</span>
+                </div>
+                <div class="w-full h-4 bg-slate-950 rounded-full border border-slate-800 relative overflow-hidden">
+                    <!-- 音量バー -->
+                    <div id="levelBar" class="h-full w-0 bg-gradient-to-r from-emerald-500 via-cyan-400 to-rose-500 transition-[width] duration-75 ease-out rounded-full"></div>
+                    <!-- ノイズゲートしきい値ライン -->
+                    <div id="thresholdLine" class="absolute top-0 bottom-0 w-1 bg-amber-400 shadow-[0_0_8px_#fbbf24] z-10" style="left: 15%;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- マイク開始 / 停止メインボタン -->
+        <button id="toggleBtn" class="w-full py-4 rounded-2xl font-extrabold text-base tracking-wide transition-all duration-150 flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] bg-gradient-to-r from-cyan-500 to-blue-600 text-white border border-cyan-400/50 hover:from-cyan-400 hover:to-blue-500">
+            <svg id="micIcon" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+            </svg>
+            <span id="toggleBtnText">マイク入力を開始する</span>
+        </button>
+
+        <!-- コントロールパネル -->
+        <section class="pedal-card rounded-2xl border border-slate-800/80 p-4 flex flex-col gap-5">
+
+            <!-- 音色（波形）選択 -->
+            <div>
+                <label class="text-xs font-bold text-slate-300 block mb-2.5 flex items-center justify-between">
+                    <span>音色（シンセ波形）</span>
+                    <span id="waveDesc" class="text-[11px] font-normal text-cyan-400">柔らかい電子音 / フルート風</span>
+                </label>
+                <div class="grid grid-cols-2 gap-2.5" id="waveformSelector">
+                    <button data-wave="sine" data-desc="柔らかい電子音 / フルート風" class="wave-btn py-3 px-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition-all bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.2)]">
+                        <span>∿</span> サイン波
+                    </button>
+                    <button data-wave="triangle" data-desc="丸みのあるシンセ / オルガン風" class="wave-btn py-3 px-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition-all bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800">
+                        <span>△</span> 三角波
+                    </button>
+                    <button data-wave="sawtooth" data-desc="鋭いシンセリード風" class="wave-btn py-3 px-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition-all bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800">
+                        <span>⊿</span> ノコギリ波
+                    </button>
+                    <button data-wave="square" data-desc="ファミコン・レトロゲーム風" class="wave-btn py-3 px-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition-all bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800">
+                        <span>⊓</span> 矩形波
+                    </button>
+                </div>
+            </div>
+
+            <!-- オクターブシフト -->
+            <div>
+                <label class="text-xs font-bold text-slate-300 block mb-2.5 flex items-center justify-between">
+                    <span>オクターブシフト</span>
+                    <span id="octaveLabel" class="text-[11px] font-mono-num text-cyan-400">0 (原音)</span>
+                </label>
+                <div class="grid grid-cols-5 gap-2" id="octaveSelector">
+                    <button data-oct="-2" class="oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-slate-900 border-slate-700 text-slate-400">-2</button>
+                    <button data-oct="-1" class="oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-slate-900 border-slate-700 text-slate-400">-1</button>
+                    <button data-oct="0" class="oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-cyan-500/20 border-cyan-400 text-cyan-200">0</button>
+                    <button data-oct="1" class="oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-slate-900 border-slate-700 text-slate-400">+1</button>
+                    <button data-oct="2" class="oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-slate-900 border-slate-700 text-slate-400">+2</button>
+                </div>
+            </div>
+
+            <!-- ノイズゲート（しきい値）調整スライダー -->
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label for="gateSlider" class="text-xs font-bold text-slate-300">ノイズゲート（しきい値）</label>
+                    <span id="gateValueText" class="text-xs font-mono-num font-bold text-amber-400">0.030</span>
+                </div>
+                <input type="range" id="gateSlider" min="0.005" max="0.200" step="0.005" value="0.030" class="w-full">
+                <p class="text-[11px] text-slate-500 mt-0.5">環境音で誤動作する場合は右に、小音も拾いたい場合は左に調整してください。</p>
+            </div>
+
+            <!-- 出力ボリューム調整スライダー -->
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label for="volSlider" class="text-xs font-bold text-slate-300">シンセ出力音量</label>
+                    <span id="volValueText" class="text-xs font-mono-num font-bold text-cyan-400">50%</span>
+                </div>
+                <input type="range" id="volSlider" min="0" max="1" step="0.01" value="0.50" class="w-full">
+            </div>
+
+        </section>
+
+        <!-- エラー・システムメッセージ表示エリア（alertの代わり） -->
+        <div id="messageBox" class="hidden rounded-xl p-3 text-xs font-semibold border transition-all"></div>
+
+        <!-- フッター -->
+        <footer class="text-center text-[11px] text-slate-500 mt-1">
+            ギターの単音（約80Hz〜1200Hz）を自己相関法でリアルタイム検出
+        </footer>
+    </div>
+
+    <script>
+        // --- 状態管理 ---
+        let audioCtx = null;
+        let analyser = null;
+        let mediaStream = null;
+        let sourceNode = null;
+        let oscNode = null;
+        let synthGain = null;
+        let masterGain = null;
+
+        let isRunning = false;
+        let rafId = null;
+        let currentWave = 'sine';
+        let octaveShift = 0;
+        let gateThreshold = 0.030;
+        let masterVolume = 0.50;
+
+        // 音名の定義
+        const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+        let isNotePlaying = false;
+        let lastDetectedFreq = 0;
+
+        // DOM要素の取得
+        const toggleBtn = document.getElementById('toggleBtn');
+        const toggleBtnText = document.getElementById('toggleBtnText');
+        const statusLed = document.getElementById('statusLed');
+        const statusText = document.getElementById('statusText');
+        const noteDisplay = document.getElementById('noteDisplay');
+        const freqDisplay = document.getElementById('freqDisplay');
+        const synthFreqDisplay = document.getElementById('synthFreqDisplay');
+        const levelBar = document.getElementById('levelBar');
+        const thresholdLine = document.getElementById('thresholdLine');
+        const rmsValueText = document.getElementById('rmsValueText');
+        const gateSlider = document.getElementById('gateSlider');
+        const gateValueText = document.getElementById('gateValueText');
+        const volSlider = document.getElementById('volSlider');
+        const volValueText = document.getElementById('volValueText');
+        const waveDesc = document.getElementById('waveDesc');
+        const octaveLabel = document.getElementById('octaveLabel');
+        const messageBox = document.getElementById('messageBox');
+        const canvas = document.getElementById('waveformCanvas');
+        const canvasCtx = canvas.getContext('2d');
+
+        // オーディオ解析用バッファ
+        let timeDomainBuffer = null;
+
+        // --- メッセージ表示関数（alertの代わり） ---
+        function showMessage(text, isError = false) {
+            messageBox.textContent = text;
+            messageBox.classList.remove('hidden', 'bg-rose-500/10', 'border-rose-500/40', 'text-rose-200', 'bg-emerald-500/10', 'border-emerald-500/40', 'text-emerald-200');
+            if (isError) {
+                messageBox.classList.add('bg-rose-500/10', 'border-rose-500/40', 'text-rose-200');
+            } else {
+                messageBox.classList.add('bg-emerald-500/10', 'border-emerald-500/40', 'text-emerald-200');
+            }
+        }
+
+        function hideMessage() {
+            messageBox.classList.add('hidden');
+        }
+
+        // --- Canvasのリサイズ対応 ---
+        function resizeCanvas() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            canvas.width = rect.width * window.devicePixelRatio;
+            canvas.height = rect.height * window.devicePixelRatio;
+            canvasCtx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- しきい値ラインの位置更新 ---
+        function updateThresholdLine() {
+            // メーターは最大RMS 0.25を100%として表示
+            const maxRmsDisplay = 0.25;
+            const percent = Math.min(100, Math.max(0, (gateThreshold / maxRmsDisplay) * 100));
+            thresholdLine.style.left = `${percent}%`;
+            gateValueText.textContent = gateThreshold.toFixed(3);
+        }
+        updateThresholdLine();
+
+        // --- UIイベントリスナー ---
+        gateSlider.addEventListener('input', (e) => {
+            gateThreshold = parseFloat(e.target.value);
+            updateThresholdLine();
+        });
+
+        volSlider.addEventListener('input', (e) => {
+            masterVolume = parseFloat(e.target.value);
+            volValueText.textContent = `${Math.round(masterVolume * 100)}%`;
+            if (masterGain && audioCtx) {
+                masterGain.gain.setTargetAtTime(masterVolume, audioCtx.currentTime, 0.02);
+            }
+        });
+
+        // 波形選択ボタン
+        document.querySelectorAll('.wave-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.wave-btn').forEach(b => {
+                    b.className = 'wave-btn py-3 px-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition-all bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800';
+                });
+                btn.className = 'wave-btn py-3 px-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition-all bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.2)]';
+                currentWave = btn.dataset.wave;
+                waveDesc.textContent = btn.dataset.desc;
+                if (oscNode) {
+                    oscNode.type = currentWave;
+                }
+            });
+        });
+
+        // オクターブ選択ボタン
+        document.querySelectorAll('.oct-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.oct-btn').forEach(b => {
+                    b.className = 'oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-slate-900 border-slate-700 text-slate-400';
+                });
+                btn.className = 'oct-btn py-2.5 rounded-xl border text-sm font-bold font-mono-num transition-all bg-cyan-500/20 border-cyan-400 text-cyan-200';
+                octaveShift = parseInt(btn.dataset.oct, 10);
+                const descMap = { '-2': '-2 (超低音ベース)', '-1': '-1 (ベース風)', '0': '0 (原音)', '1': '+1 (1オクターブ上)', '2': '+2 (2オクターブ上)' };
+                octaveLabel.textContent = descMap[octaveShift.toString()];
+            });
+        });
+
+        // 開始 / 停止ボタン
+        toggleBtn.addEventListener('click', () => {
+            if (isRunning) {
+                stopAudio();
+            } else {
+                startAudio();
+            }
+        });
+
+        // --- 周波数から音名へ変換 ---
+        function freqToNoteName(freq) {
+            const noteNum = 12 * (Math.log(freq / 440) / Math.log(2));
+            const roundedNote = Math.round(noteNum) + 69;
+            const octave = Math.floor(roundedNote / 12) - 1;
+            const name = NOTE_NAMES[roundedNote % 12];
+            return `${name}${octave}`;
+        }
+
+        // --- 自己相関法（Autocorrelation）によるピッチ検出 ---
+        function autoCorrelate(buffer, sampleRate) {
+            const size = buffer.length;
+            let rms = 0;
+
+            for (let i = 0; i < size; i++) {
+                const val = buffer[i];
+                rms += val * val;
+            }
+            rms = Math.sqrt(rms / size);
+
+            // ノイズゲート未満なら無音扱い
+            if (rms < gateThreshold) {
+                return { freq: -1, rms: rms };
+            }
+
+            // ギターの周波数帯域 (約80Hz〜1200Hz) に合わせた探索範囲
+            const minLag = Math.floor(sampleRate / 1200);
+            const maxLag = Math.floor(sampleRate / 75);
+
+            // 前後の無音部分をカットして精度向上
+            let r1 = 0, r2 = size - 1;
+            const thres = 0.2;
+            for (let i = 0; i < size / 2; i++) {
+                if (Math.abs(buffer[i]) < thres) { r1 = i; break; }
+            }
+            for (let i = 1; i < size / 2; i++) {
+                if (Math.abs(buffer[size - i]) < thres) { r2 = size - i; break; }
+            }
+
+            const trimmed = buffer.slice(r1, r2);
+            const n = trimmed.length;
+            if (n < maxLag + 1) {
+                return { freq: -1, rms: rms };
+            }
+
+            const c = new Float32Array(maxLag + 1);
+            for (let lag = minLag; lag <= maxLag; lag++) {
+                let sum = 0;
+                for (let i = 0; i < n - lag; i++) {
+                    sum += trimmed[i] * trimmed[i + lag];
+                }
+                c[lag] = sum;
+            }
+
+            // 最初の谷を越えた後の最大ピークを探す
+            let d = minLag;
+            while (d < maxLag && c[d] > c[d + 1]) {
+                d++;
+            }
+
+            let maxval = -1;
+            let maxpos = -1;
+            for (let i = d; i <= maxLag; i++) {
+                if (c[i] > maxval) {
+                    maxval = c[i];
+                    maxpos = i;
+                }
+            }
+
+            if (maxpos === -1 || c[maxpos] <= 0) {
+                return { freq: -1, rms: rms };
+            }
+
+            // 放物線補間（Parabolic Interpolation）で小数点以下の精度を向上
+            const x1 = c[maxpos - 1] || 0;
+            const x2 = c[maxpos];
+            const x3 = c[maxpos + 1] || 0;
+            const a = (x1 + x3 - 2 * x2) / 2;
+            const b = (x3 - x1) / 2;
+            let T0 = maxpos;
+            if (a !== 0) {
+                T0 = maxpos - b / (2 * a);
+            }
+
+            const freq = sampleRate / T0;
+            if (freq < 75 || freq > 1250) {
+                return { freq: -1, rms: rms };
+            }
+
+            return { freq: freq, rms: rms };
+        }
+
+        // --- オーディオ処理の開始 ---
+        async function startAudio() {
+            hideMessage();
+            try {
+                // ユーザー操作後にAudioContextを生成
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+                if (audioCtx.state === 'suspended') {
+                    await audioCtx.resume();
+                }
+
+                // Androidでギターの生音を正確に拾うため、ノイズ抑制やエコーキャンセルをOFFにする
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: false,
+                        noiseSuppression: false,
+                        autoGainControl: false
+                    }
+                });
+
+                sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 2048;
+                timeDomainBuffer = new Float32Array(analyser.fftSize);
+                sourceNode.connect(analyser);
+
+                // シンセ音源のノード構築
+                oscNode = audioCtx.createOscillator();
+                oscNode.type = currentWave;
+                oscNode.frequency.value = 110;
+
+                // エンベロープ用GainNode（プチノイズ防止）
+                synthGain = audioCtx.createGain();
+                synthGain.gain.value = 0;
+
+                // マスター音量用GainNode
+                masterGain = audioCtx.createGain();
+                masterGain.gain.value = masterVolume;
+
+                oscNode.connect(synthGain);
+                synthGain.connect(masterGain);
+                masterGain.connect(audioCtx.destination);
+                oscNode.start();
+
+                isRunning = true;
+                updateUIState(true);
+                processAudioLoop();
+
+            } catch (err) {
+                console.error(err);
+                showMessage('マイクの起動に失敗しました。Android Chromeのマイク権限を許可してください。', true);
+                stopAudio();
+            }
+        }
+
+        // --- オーディオ処理の停止 ---
+        function stopAudio() {
+            isRunning = false;
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+            if (oscNode) {
+                try { oscNode.stop(); } catch (e) {}
+                oscNode.disconnect();
+                oscNode = null;
+            }
+            if (synthGain) { synthGain.disconnect(); synthGain = null; }
+            if (masterGain) { masterGain.disconnect(); masterGain = null; }
+            if (sourceNode) { sourceNode.disconnect(); sourceNode = null; }
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => track.stop());
+                mediaStream = null;
+            }
+            if (audioCtx) {
+                audioCtx.close();
+                audioCtx = null;
+            }
+
+            isNotePlaying = false;
+            updateUIState(false);
+            clearCanvas();
+        }
+
+        // --- UI状態の更新 ---
+        function updateUIState(active) {
+            if (active) {
+                toggleBtn.className = 'w-full py-4 rounded-2xl font-extrabold text-base tracking-wide transition-all duration-150 flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] bg-gradient-to-r from-rose-600 to-red-600 text-white border border-rose-400/50 hover:from-rose-500 hover:to-red-500';
+                toggleBtnText.textContent = 'マイク入力を停止する';
+                statusLed.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 led-glow transition-all duration-200';
+                statusText.textContent = 'ACTIVE';
+                statusText.className = 'text-[11px] font-bold text-emerald-400 tracking-wider';
+            } else {
+                toggleBtn.className = 'w-full py-4 rounded-2xl font-extrabold text-base tracking-wide transition-all duration-150 flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] bg-gradient-to-r from-cyan-500 to-blue-600 text-white border border-cyan-400/50 hover:from-cyan-400 hover:to-blue-500';
+                toggleBtnText.textContent = 'マイク入力を開始する';
+                statusLed.className = 'w-2.5 h-2.5 rounded-full bg-slate-700 led-off transition-all duration-200';
+                statusText.textContent = 'STANDBY';
+                statusText.className = 'text-[11px] font-bold text-slate-400 tracking-wider';
+                noteDisplay.textContent = '--';
+                noteDisplay.className = 'text-5xl font-extrabold font-mono-num text-slate-600 tracking-tight';
+                freqDisplay.textContent = '0.0';
+                freqDisplay.className = 'text-2xl font-bold font-mono-num text-slate-500';
+                synthFreqDisplay.textContent = 'OUT: -- Hz';
+                levelBar.style.width = '0%';
+                rmsValueText.textContent = '0.000';
+            }
+        }
+
+        // --- 波形描画 ---
+        function clearCanvas() {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            canvasCtx.clearRect(0, 0, w, h);
+            canvasCtx.strokeStyle = '#1e293b';
+            canvasCtx.lineWidth = 1.5;
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(0, h / 2);
+            canvasCtx.lineTo(w, h / 2);
+            canvasCtx.stroke();
+        }
+        clearCanvas();
+
+        function drawWaveform(buffer, isActive) {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            canvasCtx.clearRect(0, 0, w, h);
+
+            // 中央のガイドライン
+            canvasCtx.strokeStyle = '#1e293b';
+            canvasCtx.lineWidth = 1;
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(0, h / 2);
+            canvasCtx.lineTo(w, h / 2);
+            canvasCtx.stroke();
+
+            // 波形ライン
+            canvasCtx.lineWidth = 2.5;
+            canvasCtx.strokeStyle = isActive ? '#22d3ee' : '#475569';
+            if (isActive) {
+                canvasCtx.shadowColor = '#06b6d4';
+                canvasCtx.shadowBlur = 8;
+            } else {
+                canvasCtx.shadowBlur = 0;
+            }
+
+            canvasCtx.beginPath();
+            const sliceWidth = w / (buffer.length / 2);
+            let x = 0;
+            for (let i = 0; i < buffer.length / 2; i++) {
+                const v = buffer[i] * 3.5; // 視覚的に見やすく増幅
+                const y = (h / 2) + (v * (h / 2));
+                if (i === 0) {
+                    canvasCtx.moveTo(x, y);
+                } else {
+                    canvasCtx.lineTo(x, y);
+                }
+                x += sliceWidth;
+            }
+            canvasCtx.stroke();
+            canvasCtx.shadowBlur = 0;
+        }
+
+        // --- メイン処理ループ ---
+        function processAudioLoop() {
+            if (!isRunning) return;
+
+            analyser.getFloatTimeDomainData(timeDomainBuffer);
+            const result = autoCorrelate(timeDomainBuffer, audioCtx.sampleRate);
+            const { freq, rms } = result;
+
+            // レベルメーター更新
+            const maxRmsDisplay = 0.25;
+            const percent = Math.min(100, (rms / maxRmsDisplay) * 100);
+            levelBar.style.width = `${percent}%`;
+            rmsValueText.textContent = rms.toFixed(3);
+
+            const now = audioCtx.currentTime;
+
+            if (freq !== -1) {
+                // ピッチ検出成功
+                const shiftedFreq = freq * Math.pow(2, octaveShift);
+
+                // 音程の変化を滑らかにする（ポルタメント効果＆ノイズ防止）
+                oscNode.frequency.setTargetAtTime(shiftedFreq, now, 0.015);
+
+                // 音の立ち上がり（アタック）を滑らかに
+                if (!isNotePlaying) {
+                    synthGain.gain.cancelScheduledValues(now);
+                    synthGain.gain.setTargetAtTime(0.8, now, 0.015);
+                    isNotePlaying = true;
+                }
+
+                lastDetectedFreq = freq;
+                const noteName = freqToNoteName(freq);
+
+                // 表示更新
+                noteDisplay.textContent = noteName;
+                noteDisplay.className = 'text-5xl font-extrabold font-mono-num text-cyan-300 tracking-tight drop-shadow-[0_0_12px_rgba(34,211,238,0.5)]';
+                freqDisplay.textContent = freq.toFixed(1);
+                freqDisplay.className = 'text-2xl font-bold font-mono-num text-white';
+                synthFreqDisplay.textContent = `OUT: ${shiftedFreq.toFixed(1)} Hz`;
+
+                drawWaveform(timeDomainBuffer, true);
+            } else {
+                // 無音またはノイズゲート以下 -> 音を滑らかに減衰（リリース）
+                if (isNotePlaying) {
+                    synthGain.gain.cancelScheduledValues(now);
+                    synthGain.gain.setTargetAtTime(0, now, 0.04);
+                    isNotePlaying = false;
+                }
+
+                noteDisplay.className = 'text-5xl font-extrabold font-mono-num text-slate-600 tracking-tight';
+                freqDisplay.className = 'text-2xl font-bold font-mono-num text-slate-500';
+                drawWaveform(timeDomainBuffer, false);
+            }
+
+            rafId = requestAnimationFrame(processAudioLoop);
+        }
+    </script>
+</body>
+</html>
