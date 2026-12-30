@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Guitar Note Quantizer &amp; Karplus-Strong Exporter</title>
+    <style>
+        :root {
+            --bg: #0f1218;
+            --panel: #181d26;
+            --panel-2: #202734;
+            --text: #eef2f7;
+            --muted: #9aa6b8;
+            --accent: #4da3ff;
+            --accent-2: #2dd4bf;
+            --danger: #ff5c77;
+            --border: rgba(255, 255, 255, 0.1);
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            margin: 0;
+            padding: 16px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+        }
+        .app {
+            max-width: 760px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+        }
+        h1 { font-size: 1.15rem; margin: 0; font-weight: 700; }
+        .sub { font-size: 0.78rem; color: var(--muted); }
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 14px;
+        }
+        .card-title {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--accent-2);
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .controls-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+            gap: 10px;
+        }
+        .field {
+            background: var(--panel-2);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 9px 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .field label {
+            font-size: 0.75rem;
+            color: var(--muted);
+            display: flex;
+            justify-content: space-between;
+        }
+        select, input[type="number"], input[type="range"] {
+            width: 100%;
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            padding: 6px 8px;
+            font-size: 0.88rem;
+        }
+        input[type="range"] { padding: 0; accent-color: var(--accent); }
+        .btn-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        button {
+            appearance: none;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--text);
+            background: var(--panel-2);
+            cursor: pointer;
+            flex: 1 1 140px;
+        }
+        button.primary { background: var(--accent); color: #08111e; border-color: transparent; }
+        button.danger { background: var(--danger); color: #fff; border-color: transparent; }
+        button.success { background: var(--accent-2); color: #06211d; border-color: transparent; }
+        button:disabled { opacity: 0.45; cursor: not-allowed; }
+        .viz-wrap {
+            position: relative;
+            background: #0b0e13;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        canvas { display: block; width: 100%; height: 140px; }
+        .note-overlay {
+            position: absolute;
+            top: 8px;
+            right: 10px;
+            background: rgba(15, 18, 24, 0.82);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 3px 9px;
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--accent);
+        }
+        .meter-bar {
+            height: 7px;
+            background: #0b0e13;
+            border-radius: 999px;
+            overflow: hidden;
+            margin-top: 8px;
+            border: 1px solid var(--border);
+        }
+        .meter-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, var(--accent-2), var(--accent), var(--danger));
+            transition: width 60ms linear;
+        }
+        .status { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+        .notes-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+            max-height: 92px;
+            overflow-y: auto;
+        }
+        .note-chip {
+            font-size: 0.75rem;
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: var(--panel-2);
+            border: 1px solid var(--border);
+        }
+        .toggle-inline {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.82rem;
+            color: var(--text);
+            margin-top: 6px;
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <header>
+        <h1>Guitar Note Quantizer</h1>
+        <span class="sub">録音後一括解析 / Karplus-Strong WAV出力</span>
+    </header>
+
+    <section class="card">
+        <div class="card-title">
+            <span>1. マイク録音（軽量モード）</span>
+            <span id="recTimer" class="sub">00.0s</span>
+        </div>
+        <div class="btn-row">
+            <button id="recBtn" class="primary">録音開始</button>
+            <button id="stopBtn" class="danger" disabled>停止</button>
+            <button id="playRawBtn" disabled>生音再生</button>
+        </div>
+        <div class="meter-bar"><div id="meterFill" class="meter-fill"></div></div>
+        <label class="toggle-inline">
+            <input type="checkbox" id="metronomeCheck">
+            録音中にメトロノームを鳴らす
+        </label>
+        <div class="viz-wrap" style="margin-top:10px;">
+            <canvas id="liveCanvas" width="720" height="140"></canvas>
+            <div id="noteOverlay" class="note-overlay">--</div>
+        </div>
+        <div id="statusText" class="status">待機中。スマホのマイクをギターに向けて録音してください。</div>
+    </section>
+
+    <section class="card">
+        <div class="card-title">
+            <span>2. 変換オプション（録音後にも変更・再変換できます）</span>
+        </div>
+        <div class="controls-grid">
+            <div class="field">
+                <label>テンポ (BPM)</label>
+                <input type="number" id="bpmInput" value="120" min="50" max="220">
+            </div>
+            <div class="field">
+                <label>リズム補正（クオンタイズ）</label>
+                <select id="quantizeSelect">
+                    <option value="0">なし</option>
+                    <option value="0.25" selected>16分音符</option>
+                    <option value="0.5">8分音符</option>
+                    <option value="1">4分音符</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>ノイズ除去ゲート <span id="gateVal">0.008</span></label>
+                <input type="range" id="gateSlider" min="0.001" max="0.05" step="0.001" value="0.008">
+            </div>
+            <div class="field">
+                <label>ピッチ補正</label>
+                <select id="pitchSnapSelect">
+                    <option value="on" selected>半音スナップ ON</option>
+                    <option value="off">OFF（生ピッチ）</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>音源タイプ</label>
+                <select id="synthSelect">
+                    <option value="ks" selected>リアル・ギター (Karplus-Strong)</option>
+                    <option value="clean">クリーンギター風</option>
+                    <option value="lead">エレキリード</option>
+                    <option value="ep">エレピ風</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>音質プリセット (JSON準拠)</label>
+                <select id="eqPresetSelect">
+                    <option value="preset_1" selected>基準</option>
+                    <option value="preset_2">バランス</option>
+                    <option value="preset_3">高音きらびやか</option>
+                    <option value="preset_4">ナチュラル中低域</option>
+                    <option value="preset_5">アコースティック</option>
+                </select>
+            </div>
+        </div>
+        <div class="btn-row" style="margin-top:12px;">
+            <button id="convertBtn" class="success" disabled>補正して音源に変換</button>
+            <button id="playSynthBtn" disabled>変換音再生</button>
+            <button id="downloadBtn" disabled>WAV保存</button>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-title">
+            <span>3. 検出・補正タイムライン</span>
+            <span id="noteCount" class="sub">0 notes</span>
+        </div>
+        <div class="viz-wrap">
+            <canvas id="notesCanvas" width="720" height="140"></canvas>
+        </div>
+        <div id="notesList" class="notes-list"></div>
+    </section>
+</div>
+
+<script>
+const AUDIO_PRESETS = {
+    preset_1: { trebleBoost: 1.0, mudCut: -6.0, gainPct: 85, reverbPct: 6 },
+    preset_2: { trebleBoost: 2.0, mudCut: -3.0, gainPct: 90, reverbPct: 12 },
+    preset_3: { trebleBoost: 7.5, mudCut: -3.5, gainPct: 90, reverbPct: 8 },
+    preset_4: { trebleBoost: 2.5, mudCut: -1.0, gainPct: 95, reverbPct: 14 },
+    preset_5: { trebleBoost: 4.0, mudCut: -4.0, gainPct: 92, reverbPct: 10 }
+};
+
+const KS_STRINGS = [
+    { resonance: 25, attack: 35, shimmer: 0,  pickPosition: 100, brightness: 100, combWeight: 80, pickNoise: 40 },
+    { resonance: 25, attack: 35, shimmer: 0,  pickPosition: 100, brightness: 100, combWeight: 75, pickNoise: 40 },
+    { resonance: 25, attack: 35, shimmer: 45, pickPosition: 60,  brightness: 70,  combWeight: 80, pickNoise: 35 },
+    { resonance: 25, attack: 35, shimmer: 45, pickPosition: 60,  brightness: 50,  combWeight: 45, pickNoise: 5  },
+    { resonance: 40, attack: 35, shimmer: 60, pickPosition: 80,  brightness: 20,  combWeight: 35, pickNoise: 5  },
+    { resonance: 40, attack: 35, shimmer: 60, pickPosition: 80,  brightness: 55,  combWeight: 40, pickNoise: 5  }
+];
+
+const RETRIGGER_FADE_SEC = 0.021; // JSON: retriggerFadeMs = 21ms
+
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+let audioCtx = null;
+let micStream = null;
+let micSource = null;
+let analyser = null;
+let scriptProcessor = null;
+let isRecording = false;
+let recordedChunks = [];
+let recordedSampleRate = 44100;
+let recordedBuffer = null;
+let synthBuffer = null;
+let activeSource = null;
+let rafId = null;
+let recStartTime = 0;
+let lastToneCheckTime = 0;
+let metronomeTimer = null;
+let detectedNotes = [];
+
+const $ = (id) => document.getElementById(id);
+
+function freqToMidi(freq) {
+    return 69 + 12 * Math.log2(freq / 440);
+}
+function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+}
+function midiToName(midi) {
+    const m = Math.round(midi);
+    return NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+}
+function midiToStringSpec(midi) {
+    const m = Math.round(midi);
+    if (m >= 64) return KS_STRINGS[0]; // 1弦相当
+    if (m >= 59) return KS_STRINGS[1]; // 2弦相当
+    if (m >= 55) return KS_STRINGS[2]; // 3弦相当
+    if (m >= 50) return KS_STRINGS[3]; // 4弦相当
+    if (m >= 45) return KS_STRINGS[4]; // 5弦相当
+    return KS_STRINGS[5];               // 6弦相当
+}
+
+// スマホマイク特性を織り込んだ入力前処理チェーン
+function createMicInputChain(ctx, stream) {
+    const source = ctx.createMediaStreamSource(stream);
+    const hpf = ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = 75; // 近接効果・床振動カット
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 4500; // マイク共振ピーク・ヒス抑制
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;
+    comp.knee.value = 18;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.12;
+
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const anl = ctx.createAnalyser();
+    anl.fftSize = 1024;
+
+    const muteGain = ctx.createGain();
+    muteGain.gain.value = 0;
+
+    source.connect(hpf);
+    hpf.connect(lpf);
+    lpf.connect(comp);
+    comp.connect(anl);
+    comp.connect(proc);
+    proc.connect(muteGain);
+    muteGain.connect(ctx.destination);
+
+    return { source, analyser: anl, processor: proc };
+}
+
+// 倍音（2倍音・3倍音）とオクターブ飛びを抑制した自己相関法
+function autoCorrelate(buf, sampleRate, rmsThreshold) {
+    const size = buf.length;
+    let rms = 0;
+    for (let i = 0; i < size; i++) {
+        const v = buf[i];
+        rms += v * v;
+    }
+    rms = Math.sqrt(rms / size);
+    if (rms < rmsThreshold) return -1;
+
+    // 解析用1次ローパスで高次倍音の暴れを抑制
+    const lowPassed = new Float32Array(size);
+    const alpha = 0.28;
+    lowPassed[0] = buf[0];
+    for (let i = 1; i < size; i++) {
+        lowPassed[i] = lowPassed[i - 1] + alpha * (buf[i] - lowPassed[i - 1]);
+    }
+
+    const minPeriod = Math.floor(sampleRate / 1100);
+    const maxPeriod = Math.min(Math.floor(size / 2), Math.floor(sampleRate / 75));
+
+    let bestOffset = -1;
+    let bestCorrelation = 0;
+
+    for (let offset = minPeriod; offset <= maxPeriod; offset++) {
+        let correlation = 0;
+        let energy1 = 0;
+        let energy2 = 0;
+        const limit = size - offset;
+        for (let i = 0; i < limit; i++) {
+            const a = lowPassed[i];
+            const b = lowPassed[i + offset];
+            correlation += a * b;
+            energy1 += a * a;
+            energy2 += b * b;
+        }
+        const norm = Math.sqrt(energy1 * energy2);
+        const score = norm > 0 ? correlation / norm : 0;
+        if (score > bestCorrelation) {
+            bestCorrelation = score;
+            bestOffset = offset;
+        }
+    }
+
+    // 1オクターブ上への誤ロック抑制
+    if (bestOffset > 0 && bestOffset * 2 <= maxPeriod) {
+        const subOffset = bestOffset * 2;
+        let subCorr = 0;
+        let subE1 = 0;
+        let subE2 = 0;
+        const subLimit = size - subOffset;
+        for (let i = 0; i < subLimit; i++) {
+            const a = lowPassed[i];
+            const b = lowPassed[i + subOffset];
+            subCorr += a * b;
+            subE1 += a * a;
+            subE2 += b * b;
+        }
+        const subNorm = Math.sqrt(subE1 * subE2);
+        const subScore = subNorm > 0 ? subCorr / subNorm : 0;
+        if (subScore > 0.62 && subScore >= bestCorrelation * 0.86) {
+            bestOffset = subOffset;
+            bestCorrelation = subScore;
+        }
+    }
+
+    if (bestCorrelation > 0.55 && bestOffset > 0) {
+        return sampleRate / bestOffset;
+    }
+    return -1;
+}
+
+function startMetronome(bpm) {
+    stopMetronome();
+    const intervalMs = (60 / bpm) * 1000;
+    const tick = () => {
+        if (!audioCtx || !isRecording) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.value = 1000;
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.04);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.05);
+    };
+    tick();
+    metronomeTimer = setInterval(tick, intervalMs);
+}
+
+function stopMetronome() {
+    if (metronomeTimer) {
+        clearInterval(metronomeTimer);
+        metronomeTimer = null;
+    }
+}
+
+async function startRecording() {
+    try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx) audioCtx = new AudioContextClass();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+        micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+            }
+        });
+
+        recordedSampleRate = audioCtx.sampleRate;
+        recordedChunks = [];
+        isRecording = true;
+        recStartTime = performance.now();
+        lastToneCheckTime = 0;
+
+        const chain = createMicInputChain(audioCtx, micStream);
+        micSource = chain.source;
+        analyser = chain.analyser;
+        scriptProcessor = chain.processor;
+
+        scriptProcessor.onaudioprocess = (e) => {
+            if (!isRecording) return;
+            const input = e.inputBuffer.getChannelData(0);
+            recordedChunks.push(new Float32Array(input));
+        };
+
+        if ($('metronomeCheck').checked) {
+            startMetronome(Number($('bpmInput').value) || 120);
+        }
+
+        $('recBtn').disabled = true;
+        $('stopBtn').disabled = false;
+        $('playRawBtn').disabled = true;
+        $('convertBtn').disabled = true;
+        $('statusText').textContent = '録音中... 単音でギターを弾いてください。';
+
+        drawLiveLoop();
+    } catch (err) {
+        $('statusText').textContent = 'マイクの起動に失敗しました: ' + err.message;
+    }
+}
+
+function stopRecording() {
+    if (!isRecording) return;
+    isRecording = false;
+    stopMetronome();
+
+    if (rafId) cancelAnimationFrame(rafId);
+    if (scriptProcessor) scriptProcessor.disconnect();
+    if (micSource) micSource.disconnect();
+    if (micStream) micStream.getTracks().forEach(t => t.stop());
+
+    const totalLen = recordedChunks.reduce((acc, c) => acc + c.length, 0);
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const chunk of recordedChunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+    }
+
+    const buf = audioCtx.createBuffer(1, totalLen || 1, recordedSampleRate);
+    buf.copyToChannel(merged, 0);
+    recordedBuffer = buf;
+
+    $('recBtn').disabled = false;
+    $('stopBtn').disabled = true;
+    $('playRawBtn').disabled = totalLen === 0;
+    $('convertBtn').disabled = totalLen === 0;
+    $('meterFill').style.width = '0%';
+    $('noteOverlay').textContent = '--';
+    $('statusText').textContent = `録音完了（${(totalLen / recordedSampleRate).toFixed(2)}秒）。「補正して音源に変換」を押してください。`;
+}
+
+function drawLiveLoop() {
+    if (!isRecording || !analyser) return;
+    const canvas = $('liveCanvas');
+    const ctx = canvas.getContext('2d');
+    const data = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(data);
+
+    // 音量メーター
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    const rms = Math.sqrt(sum / data.length);
+    $('meterFill').style.width = Math.min(100, rms * 420) + '%';
+
+    // 経過時間
+    const elapsed = (performance.now() - recStartTime) / 1000;
+    $('recTimer').textContent = elapsed.toFixed(1) + 's';
+
+    // 軽量な波形描画
+    ctx.fillStyle = '#0b0e13';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#4da3ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const step = Math.ceil(data.length / canvas.width);
+    for (let x = 0; x < canvas.width; x++) {
+        const v = data[x * step] || 0;
+        const y = (0.5 - v * 1.4) * canvas.height;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // 入力中トーン表示（約120ms間隔で軽量チェック）
+    const now = performance.now();
+    if (now - lastToneCheckTime > 120) {
+        lastToneCheckTime = now;
+        const gate = Math.max(0.002, Number($('gateSlider').value) * 0.6);
+        const hz = autoCorrelate(data, recordedSampleRate, gate);
+        if (hz > 0) {
+            $('noteOverlay').textContent = midiToName(freqToMidi(hz));
+        } else {
+            $('noteOverlay').textContent = '--';
+        }
+    }
+
+    rafId = requestAnimationFrame(drawLiveLoop);
+}
+
+function normalizeBufferSafely(samples) {
+    let peak = 0;
+    for (let i = 0; i < samples.length; i++) {
+        const a = Math.abs(samples[i]);
+        if (a > peak) peak = a;
+    }
+    if (peak < 1e-5) return samples;
+    // 低SNR時の過剰増幅ガード（最大20倍、目標ピーク0.92）
+    const gain = Math.min(20, 0.92 / peak);
+    const out = new Float32Array(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+        out[i] = samples[i] * gain;
+    }
+    return out;
+}
+
+function analyzeNotes(buffer) {
+    const raw = buffer.getChannelData(0);
+    const sr = buffer.sampleRate;
+    const norm = normalizeBufferSafely(raw);
+
+    const gate = Number($('gateSlider').value);
+    const bpm = Math.max(50, Math.min(220, Number($('bpmInput').value) || 120));
+    const quantStepBeats = Number($('quantizeSelect').value);
+    const snapPitch = $('pitchSnapSelect').value === 'on';
+
+    const winSize = Math.floor(sr * 0.06); // 60ms窓
+    const hopSize = Math.floor(sr * 0.025); // 25msステップ
+
+    const frames = [];
+    for (let start = 0; start + winSize < norm.length; start += hopSize) {
+        const slice = norm.subarray(start, start + winSize);
+        const hz = autoCorrelate(slice, sr, gate);
+        const time = start / sr;
+        if (hz > 0) {
+            const rawMidi = freqToMidi(hz);
+            const midi = snapPitch ? Math.round(rawMidi) : rawMidi;
+            frames.push({ time, midi });
+        }
+    }
+
+    // 連続フレームをノート化
+    const rawNotes = [];
+    for (const f of frames) {
+        const last = rawNotes[rawNotes.length - 1];
+        if (last && Math.abs(last.midi - f.midi) <= 0.6 && f.time - last.end <= 0.09) {
+            last.end = f.time + 0.04;
+        } else {
+            rawNotes.push({ midi: f.midi, start: f.time, end: f.time + 0.06 });
+        }
+    }
+
+    // 単音2連防止：同一音程で隙間が120ms未満なら結合
+    const mergedNotes = [];
+    for (const n of rawNotes) {
+        const prev = mergedNotes[mergedNotes.length - 1];
+        if (prev && Math.round(prev.midi) === Math.round(n.midi) && (n.start - prev.end) < 0.12) {
+            prev.end = Math.max(prev.end, n.end);
+        } else {
+            mergedNotes.push({ ...n });
+        }
+    }
+
+    // クオンタイズ適用
+    const secPerBeat = 60 / bpm;
+    const stepSec = quantStepBeats > 0 ? quantStepBeats * secPerBeat : 0;
+
+    return mergedNotes
+        .filter(n => (n.end - n.start) >= 0.05)
+        .map(n => {
+            if (!stepSec) return n;
+            const qStart = Math.round(n.start / stepSec) * stepSec;
+            const qDur = Math.max(stepSec, Math.round((n.end - n.start) / stepSec) * stepSec);
+            return { midi: n.midi, start: qStart, end: qStart + qDur };
+        });
+}
+
+function renderKarplusStrongNote(ctx, freq, startTime, duration, spec, dest) {
+    const sr = ctx.sampleRate;
+    const length = Math.max(1, Math.floor((duration + 0.6) * sr));
+    const buf = ctx.createBuffer(1, length, sr);
+    const data = buf.getChannelData(0);
+
+    const period = Math.max(2, Math.round(sr / freq));
+    const ring = new Float32Array(period);
+    const noiseAmp = 0.4 + (spec.pickNoise / 100) * 0.6;
+
+    for (let i = 0; i < period; i++) {
+        ring[i] = (Math.random() * 2 - 1) * noiseAmp;
+    }
+
+    const damping = 0.992 + (spec.resonance / 100) * 0.0065;
+    const bright = 0.45 + (spec.brightness / 100) * 0.15;
+
+    let idx = 0;
+    for (let i = 0; i < length; i++) {
+        const cur = ring[idx];
+        const next = ring[(idx + 1) % period];
+        const filtered = damping * (bright * cur + (1 - bright) * next);
+        ring[idx] = filtered;
+        data[i] = cur;
+        idx = (idx + 1) % period;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const gain = ctx.createGain();
+    const fade = Math.min(RETRIGGER_FADE_SEC, duration * 0.35);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(0.75, startTime + 0.006);
+    gain.gain.setValueAtTime(0.75, startTime + Math.max(0.01, duration));
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + fade + 0.12);
+
+    src.connect(gain);
+    gain.connect(dest);
+    src.start(startTime);
+    src.stop(startTime + duration + fade + 0.15);
+}
+
+function renderSynthNote(ctx, type, freq, startTime, duration, dest) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+
+    if (type === 'clean') {
+        osc.type = 'triangle';
+        filter.type = 'lowpass';
+        filter.frequency.value = 2400;
+    } else if (type === 'lead') {
+        osc.type = 'sawtooth';
+        filter.type = 'lowpass';
+        filter.frequency.value = 3200;
+    } else {
+        osc.type = 'sine';
+        filter.type = 'lowpass';
+        filter.frequency.value = 1800;
+    }
+
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    const fade = Math.min(RETRIGGER_FADE_SEC, duration * 0.35);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(0.35, startTime + 0.012);
+    gain.gain.setValueAtTime(0.35, startTime + Math.max(0.02, duration - fade));
+    gain.gain.linearRampToValueAtTime(0.0001, startTime + duration + fade);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+
+    osc.start(startTime);
+    osc.stop(startTime + duration + fade + 0.02);
+}
+
+async function convertToAudio() {
+    if (!recordedBuffer) return;
+    $('convertBtn').disabled = true;
+    $('statusText').textContent = 'ピッチ解析・クオンタイズ・音源レンダリング中...';
+
+    detectedNotes = analyzeNotes(recordedBuffer);
+    renderNotesTimeline(detectedNotes);
+
+    const sr = recordedBuffer.sampleRate;
+    const totalSec = Math.max(
+        recordedBuffer.duration,
+        detectedNotes.reduce((m, n) => Math.max(m, n.end + 0.8), 1.0)
+    );
+
+    const offline = new OfflineAudioContext(1, Math.ceil(totalSec * sr), sr);
+    const presetKey = $('eqPresetSelect').value;
+    const eq = AUDIO_PRESETS[presetKey] || AUDIO_PRESETS.preset_1;
+
+    // マスターEQ（JSON準拠）
+    const mudFilter = offline.createBiquadFilter();
+    mudFilter.type = 'peaking';
+    mudFilter.frequency.value = 320;
+    mudFilter.Q.value = 1.2;
+    mudFilter.gain.value = eq.mudCut;
+
+    const trebleFilter = offline.createBiquadFilter();
+    trebleFilter.type = 'highshelf';
+    trebleFilter.frequency.value = 4200;
+    trebleFilter.gain.value = eq.trebleBoost;
+
+    const masterGain = offline.createGain();
+    masterGain.gain.value = (eq.gainPct / 100) * 0.85;
+
+    mudFilter.connect(trebleFilter);
+    trebleFilter.connect(masterGain);
+    masterGain.connect(offline.destination);
+
+    const synthType = $('synthSelect').value;
+    for (const n of detectedNotes) {
+        const freq = midiToFreq(n.midi);
+        const dur = Math.max(0.08, n.end - n.start);
+        if (synthType === 'ks') {
+            renderKarplusStrongNote(offline, freq, n.start, dur, midiToStringSpec(n.midi), mudFilter);
+        } else {
+            renderSynthNote(offline, synthType, freq, n.start, dur, mudFilter);
+        }
+    }
+
+    synthBuffer = await offline.startRendering();
+    $('convertBtn').disabled = false;
+    $('playSynthBtn').disabled = false;
+    $('downloadBtn').disabled = false;
+    $('statusText').textContent = `変換完了（${detectedNotes.length}音検出）。再生またはWAV保存ができます。`;
+}
+
+function renderNotesTimeline(notes) {
+    const canvas = $('notesCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0b0e13';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    $('noteCount').textContent = `${notes.length} notes`;
+    const list = $('notesList');
+    list.innerHTML = '';
+
+    if (!notes.length) return;
+    const maxTime = Math.max(...notes.map(n => n.end), 1);
+    const minMidi = Math.min(...notes.map(n => n.midi)) - 2;
+    const maxMidi = Math.max(...notes.map(n => n.midi)) + 2;
+    const span = Math.max(6, maxMidi - minMidi);
+
+    for (const n of notes) {
+        const x = (n.start / maxTime) * canvas.width;
+        const w = Math.max(6, ((n.end - n.start) / maxTime) * canvas.width);
+        const y = (1 - (n.midi - minMidi) / span) * (canvas.height - 24) + 12;
+
+        ctx.fillStyle = '#2dd4bf';
+        ctx.fillRect(x, y - 7, w, 14);
+
+        const chip = document.createElement('span');
+        chip.className = 'note-chip';
+        chip.textContent = `${midiToName(n.midi)} (${n.start.toFixed(2)}s)`;
+        list.appendChild(chip);
+    }
+}
+
+function playBuffer(buf) {
+    if (!buf) return;
+    if (activeSource) {
+        try { activeSource.stop(); } catch (_) {}
+    }
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!audioCtx) audioCtx = new AudioContextClass();
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioCtx.destination);
+    src.start();
+    activeSource = src;
+}
+
+function encodeWav(buffer) {
+    const samples = buffer.getChannelData(0);
+    const sr = buffer.sampleRate;
+    const wavBuf = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(wavBuf);
+
+    const writeStr = (off, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sr, true);
+    view.setUint32(28, sr * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+
+    let off = 44;
+    for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        off += 2;
+    }
+    return new Blob([wavBuf], { type: 'audio/wav' });
+}
+
+$('gateSlider').addEventListener('input', (e) => {
+    $('gateVal').textContent = Number(e.target.value).toFixed(3);
+});
+$('recBtn').addEventListener('click', startRecording);
+$('stopBtn').addEventListener('click', stopRecording);
+$('playRawBtn').addEventListener('click', () => playBuffer(recordedBuffer));
+$('convertBtn').addEventListener('click', convertToAudio);
+$('playSynthBtn').addEventListener('click', () => playBuffer(synthBuffer));
+$('downloadBtn').addEventListener('click', () => {
+    if (!synthBuffer) return;
+    const blob = encodeWav(synthBuffer);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'guitar-quantized.wav';
+    a.click();
+    URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
