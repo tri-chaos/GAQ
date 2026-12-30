@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Guitar2Synth - 録音・リズム補正・マルチ音源変換</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #020617;
+            color: #f8fafc;
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #334155;
+            border-radius: 2px;
+        }
+        .pulse-ring {
+            animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 16px rgba(239, 68, 68, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4 pb-12 selection:bg-sky-500/30">
+
+    <div class="w-full max-w-md space-y-5">
+        <!-- ヘッダー -->
+        <header class="flex items-center justify-between pt-2">
+            <div class="flex items-center space-x-2.5">
+                <div class="p-2 bg-sky-500/10 border border-sky-500/20 rounded-xl text-sky-400">
+                    <i data-lucide="music" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight text-white leading-tight">Guitar2Synth</h1>
+                    <p id="statusText" class="text-[11px] text-slate-400">録音 → リズム・音程補正 → 音源出力</p>
+                </div>
+            </div>
+            <div id="statusBadge" class="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700">
+                待機中
+            </div>
+        </header>
+
+        <!-- ビジュアライザー＆録音カード -->
+        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 shadow-xl backdrop-blur-sm space-y-3">
+            <div class="flex items-center justify-between text-xs text-slate-400">
+                <span class="flex items-center gap-1.5">
+                    <span id="indicatorDot" class="w-2 h-2 rounded-full bg-slate-600"></span>
+                    <span id="visualizerLabel">マイク入力待機中</span>
+                </span>
+                <span id="timerDisplay" class="font-mono text-slate-300">00:00.0</span>
+            </div>
+
+            <div class="relative w-full h-36 bg-slate-950 rounded-xl overflow-hidden border border-slate-800/80">
+                <canvas id="visualizerCanvas" class="w-full h-full block"></canvas>
+                <div id="metronomeFlash" class="absolute inset-0 bg-sky-500/10 opacity-0 pointer-events-none transition-opacity duration-75"></div>
+                <div id="noteOverlay" class="absolute top-2 right-3 text-2xl font-bold font-mono text-sky-400/90 drop-shadow">--</div>
+            </div>
+
+            <div class="flex items-center justify-center gap-4 pt-1">
+                <button id="recordBtn" type="button" class="relative flex items-center justify-center w-16 h-16 rounded-full bg-red-500 hover:bg-red-600 active:scale-95 text-white shadow-lg shadow-red-500/25 transition-all">
+                    <i data-lucide="mic" id="recordIcon" class="w-7 h-7"></i>
+                </button>
+                <div class="flex flex-col space-y-1.5 flex-1">
+                    <button id="convertBtn" type="button" disabled class="w-full py-2.5 px-4 rounded-xl font-semibold text-sm bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 transition-all flex items-center justify-center gap-2 shadow-lg shadow-sky-500/10">
+                        <i data-lucide="wand-2" class="w-4 h-4"></i>
+                        <span>補正して音源に変換</span>
+                    </button>
+                    <p id="hintText" class="text-[11px] text-center text-slate-400">マイクボタンを押して演奏・発声してください</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 出力・プレビューエリア -->
+        <div id="outputCard" class="hidden bg-slate-900/90 border border-emerald-500/30 rounded-2xl p-4 shadow-xl space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-emerald-400 flex items-center gap-2">
+                    <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                    変換完了
+                </h2>
+                <span id="detectedNotesCount" class="text-xs px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 font-mono">0 音検出</span>
+            </div>
+
+            <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2">
+                <div class="flex items-center gap-2">
+                    <button id="playSynthBtn" type="button" disabled class="px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 text-sky-300 text-xs font-semibold flex items-center gap-1.5 border border-sky-500/40 shrink-0">
+                        <i data-lucide="play" class="w-3.5 h-3.5"></i>
+                        再生
+                    </button>
+                    <audio id="audioPlayer" controls class="w-full h-10"></audio>
+                </div>
+            </div>
+
+            <button id="downloadBtn" type="button" disabled class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 active:scale-[0.98] text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-emerald-500/20">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                WAV音声ファイルを保存
+            </button>
+        </div>
+
+        <!-- 設定パネル -->
+        <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <h2 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4 text-sky-400"></i>
+                    入力・解析・音源オプション
+                </h2>
+                <button id="resetOptionsBtn" type="button" class="text-xs text-slate-400 hover:text-sky-400 transition-colors">
+                    リセット
+                </button>
+            </div>
+
+            <!-- 入力ソース & マイク特性 -->
+            <div class="grid grid-cols-2 gap-3">
+                <div class="space-y-1">
+                    <label class="text-xs font-medium text-slate-300">入力ソース</label>
+                    <select id="sourceSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+                        <option value="guitar" selected>ギター（単音）</option>
+                        <option value="arpeggio">アルペジオ（分散和音）</option>
+                        <option value="voice_low">声（低音・男性/話す）</option>
+                        <option value="voice_high">声（高音・女性/歌）</option>
+                        <option value="whistle">口笛</option>
+                        <option value="bass">ベース</option>
+                        <option value="piano">ピアノ</option>
+                        <option value="violin">バイオリン</option>
+                        <option value="sax_brass">サックス・管楽器</option>
+                        <option value="flute">フルート</option>
+                    </select>
+                </div>
+                <div class="space-y-1">
+                    <label class="text-xs font-medium text-slate-300">マイク特性</label>
+                    <select id="micProfileSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+                        <option value="flat" selected>フラット（補正なし）</option>
+                        <option value="mobile_std">スマホ内蔵（標準）</option>
+                        <option value="mobile_close">スマホ内蔵（近接）</option>
+                        <option value="ext_if">外部マイク / IF</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- テンポ & メトロノーム -->
+            <div class="grid grid-cols-2 gap-3">
+                <div class="space-y-1.5">
+                    <label class="text-xs font-medium text-slate-300 flex justify-between">
+                        <span>テンポ (BPM)</span>
+                        <span id="bpmValue" class="text-sky-400 font-mono">120</span>
+                    </label>
+                    <input type="range" id="bpmInput" min="60" max="200" value="120" class="w-full">
+                </div>
+                <div class="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2">
+                    <span class="text-xs text-slate-300">録音ガイド音</span>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="metronomeToggle" checked class="sr-only peer">
+                        <div class="w-9 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-500"></div>
+                    </label>
+                </div>
+            </div>
+
+            <!-- クオンタイズ -->
+            <div class="space-y-1.5">
+                <label class="text-xs font-medium text-slate-300">リズム補正（クオンタイズ）</label>
+                <div class="grid grid-cols-4 gap-1.5">
+                    <button type="button" data-quantize="0" class="quantize-btn py-2 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 transition-all">なし</button>
+                    <button type="button" data-quantize="4" class="quantize-btn py-2 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 transition-all">4分音符</button>
+                    <button type="button" data-quantize="8" class="quantize-btn py-2 rounded-lg text-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/50 transition-all">8分音符</button>
+                    <button type="button" data-quantize="16" class="quantize-btn py-2 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 transition-all">16分音符</button>
+                </div>
+            </div>
+
+            <!-- 音源タイプ & EQプリセット -->
+            <div class="grid grid-cols-1 gap-3">
+                <div class="space-y-1.5">
+                    <label class="text-xs font-medium text-slate-300">変換後の音源タイプ</label>
+                    <select id="synthSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                        <option value="ks" selected>リアル・ギター (Karplus-Strong 物理モデル)</option>
+                        <option value="clean">クリーン・ギター風 (Triangle)</option>
+                        <option value="lead">エレクトリック・リード (Sawtooth + Filter)</option>
+                        <option value="bass">ベース (Triangle + Lowpass)</option>
+                        <option value="piano">ピアノ風 (Pluck / Lowpass)</option>
+                        <option value="voice">声・コーラス風 (Bandpass)</option>
+                        <option value="whistle">口笛・フルート風 (Sine)</option>
+                        <option value="strings">ストリングス風 (Sawtooth + Slow Attack)</option>
+                        <option value="brass">ブラス・管楽器風 (Sawtooth + Sweep)</option>
+                    </select>
+                </div>
+
+                <div class="space-y-1.5">
+                    <label class="text-xs font-medium text-slate-300">音質EQプリセット</label>
+                    <select id="eqPresetSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                        <option value="preset_1" selected>基準（こもりカット -6dB / 高域 +1dB）</option>
+                        <option value="preset_2">バランス（こもりカット -3dB / 高域 +2dB）</option>
+                        <option value="preset_3">高音きらびやか（高域 +7.5dB）</option>
+                        <option value="preset_4">ナチュラル中低域（ウォーム）</option>
+                        <option value="preset_5">アコースティック（こもりカット -4dB / 高域 +4dB）</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- ノイズゲート & ピッチ補正 -->
+            <div class="space-y-3 pt-1">
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs">
+                        <span class="text-slate-300">ノイズ除去ゲート（感度）</span>
+                        <span id="noiseGateValue" class="text-sky-400 font-mono">0.012</span>
+                    </div>
+                    <input type="range" id="noiseGateInput" min="0.002" max="0.06" step="0.002" value="0.012" class="w-full">
+                </div>
+
+                <div class="flex items-center justify-between pt-1">
+                    <div>
+                        <div class="text-xs font-medium text-slate-300">ピッチ補正（半音スナップ）</div>
+                        <div class="text-[10px] text-slate-500">音程のわずかなズレを正確な音階に修正</div>
+                    </div>
+                    <select id="pitchSnapSelect" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+                        <option value="on" selected>ON</option>
+                        <option value="off">OFF</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-800 border border-slate-700 text-white px-4 py-2.5 rounded-full text-xs font-medium shadow-2xl opacity-0 pointer-events-none transition-all duration-300 z-50 flex items-center gap-2 whitespace-nowrap">
+        <i data-lucide="info" class="w-4 h-4 text-sky-400"></i>
+        <span id="toastMessage">メッセージ</span>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        const $ = (id) => document.getElementById(id);
+        const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+        const RETRIGGER_FADE_SEC = 0.021;
+
+        const AUDIO_PRESETS = {
+            preset_1: { trebleBoost: 1,   mudCut: -6,   gainPct: 85, retriggerFadeMs: 21 },
+            preset_2: { trebleBoost: 2,   mudCut: -3,   gainPct: 90, retriggerFadeMs: 21 },
+            preset_3: { trebleBoost: 7.5, mudCut: -3.5, gainPct: 90, retriggerFadeMs: 21 },
+            preset_4: { trebleBoost: 2.5, mudCut: -1,   gainPct: 95, retriggerFadeMs: 21 },
+            preset_5: { trebleBoost: 4,   mudCut: -4,   gainPct: 92, retriggerFadeMs: 21 }
+        };
+
+        // arpeggio: 分散和音の残響を跨いでオンセット（RMS急上昇）で音を区切る
+        const SOURCE_PROFILES = {
+            guitar:     { minHz: 82,  maxHz: 950,  lpfAlpha: 0.30, octaveGuard: true,  subRatio: 1.03, corrMin: 0.62, medianWin: 5, minNoteSec: 0.12, mergeGapSec: 0.12, quantizeStretch: 0.80, tailSec: 0.15, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'ks',      fileSlug: 'guitar' },
+            arpeggio:   { minHz: 82,  maxHz: 1180, lpfAlpha: 0.38, octaveGuard: false, subRatio: 1.05, corrMin: 0.56, medianWin: 3, minNoteSec: 0.06, mergeGapSec: 0.00, quantizeStretch: 0.65, tailSec: 0.08, onsetSplit: true,  onsetRatio: 1.55, defaultSynth: 'ks',      fileSlug: 'arpeggio' },
+            whistle:    { minHz: 450, maxHz: 2800, lpfAlpha: 0.72, octaveGuard: false, subRatio: 1.05, corrMin: 0.54, medianWin: 3, minNoteSec: 0.09, mergeGapSec: 0.08, quantizeStretch: 0.75, tailSec: 0.08, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'whistle', fileSlug: 'whistle' },
+            voice_low:  { minHz: 85,  maxHz: 440,  lpfAlpha: 0.25, octaveGuard: true,  subRatio: 1.05, corrMin: 0.64, medianWin: 5, minNoteSec: 0.14, mergeGapSec: 0.10, quantizeStretch: 0.75, tailSec: 0.10, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'voice',   fileSlug: 'voice-low' },
+            voice_high: { minHz: 170, maxHz: 980,  lpfAlpha: 0.36, octaveGuard: true,  subRatio: 1.04, corrMin: 0.62, medianWin: 5, minNoteSec: 0.13, mergeGapSec: 0.10, quantizeStretch: 0.75, tailSec: 0.10, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'voice',   fileSlug: 'voice-high' },
+            bass:       { minHz: 41,  maxHz: 380,  lpfAlpha: 0.20, octaveGuard: true,  subRatio: 1.04, corrMin: 0.62, medianWin: 5, minNoteSec: 0.12, mergeGapSec: 0.08, quantizeStretch: 0.75, tailSec: 0.10, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'bass',    fileSlug: 'bass' },
+            piano:      { minHz: 55,  maxHz: 1800, lpfAlpha: 0.48, octaveGuard: false, subRatio: 1.05, corrMin: 0.58, medianWin: 3, minNoteSec: 0.07, mergeGapSec: 0.00, quantizeStretch: 0.55, tailSec: 0.03, onsetSplit: true,  onsetRatio: 1.75, defaultSynth: 'piano',   fileSlug: 'piano' },
+            violin:     { minHz: 190, maxHz: 2200, lpfAlpha: 0.48, octaveGuard: true,  subRatio: 1.03, corrMin: 0.58, medianWin: 5, minNoteSec: 0.11, mergeGapSec: 0.10, quantizeStretch: 0.80, tailSec: 0.12, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'strings', fileSlug: 'violin' },
+            sax_brass:  { minHz: 110, maxHz: 1200, lpfAlpha: 0.34, octaveGuard: true,  subRatio: 1.03, corrMin: 0.60, medianWin: 5, minNoteSec: 0.11, mergeGapSec: 0.09, quantizeStretch: 0.75, tailSec: 0.10, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'brass',   fileSlug: 'brass' },
+            flute:      { minHz: 250, maxHz: 2400, lpfAlpha: 0.62, octaveGuard: false, subRatio: 1.05, corrMin: 0.56, medianWin: 3, minNoteSec: 0.10, mergeGapSec: 0.08, quantizeStretch: 0.75, tailSec: 0.08, onsetSplit: false, onsetRatio: 1.65, defaultSynth: 'whistle', fileSlug: 'flute' }
+        };
+
+        let audioCtx = null;
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let recordedBuffer = null;
+        let synthBuffer = null;
+        let activeSource = null;
+        let currentAudioUrl = null;
+        let detectedNotes = [];
+        let isRecording = false;
+        let startTime = 0;
+        let timerInterval = null;
+        let metronomeInterval = null;
+        let analyser = null;
+        let micStream = null;
+        let animationFrameId = null;
+        let selectedQuantize = 8;
+        let lastPitchCheckTime = 0;
+
+        function getSourceProfile() {
+            const key = $('sourceSelect').value;
+            return SOURCE_PROFILES[key] || SOURCE_PROFILES.guitar;
+        }
+
+        function freqToMidi(freq) {
+            return 69 + 12 * Math.log2(freq / 440);
+        }
+        function midiToFreq(midi) {
+            return 440 * Math.pow(2, (midi - 69) / 12);
+        }
+        function midiToName(midi) {
+            const m = Math.round(midi);
+            return NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+        }
+        function midiToStringSpec(midi) {
+            if (midi >= 64) return { resonance: 25, brightness: 100, pickNoise: 40 };
+            if (midi >= 59) return { resonance: 25, brightness: 100, pickNoise: 40 };
+            if (midi >= 55) return { resonance: 25, brightness: 70,  pickNoise: 35 };
+            if (midi >= 50) return { resonance: 25, brightness: 50,  pickNoise: 5  };
+            if (midi >= 45) return { resonance: 40, brightness: 20,  pickNoise: 5  };
+            return { resonance: 40, brightness: 55, pickNoise: 5 };
+        }
+
+        function getSynthOctaveOffset(synthType, sourceKey) {
+            if (synthType === 'bass' && sourceKey !== 'bass') return -12;
+            if (synthType === 'whistle' && sourceKey !== 'whistle' && sourceKey !== 'flute') return 12;
+            return 0;
+        }
+
+        function showToast(msg, duration = 3000) {
+            const toast = $('toast');
+            $('toastMessage').textContent = msg;
+            toast.classList.remove('opacity-0', 'translate-y-2');
+            toast.classList.add('opacity-100', 'translate-y-0');
+            setTimeout(() => {
+                toast.classList.remove('opacity-100', 'translate-y-0');
+                toast.classList.add('opacity-0', 'translate-y-2');
+            }, duration);
+        }
+
+        const canvas = $('visualizerCanvas');
+        const canvasCtx = canvas.getContext('2d');
+        function resizeCanvas() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            drawIdleWave();
+        }
+        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('load', resizeCanvas);
+
+        function drawIdleWave() {
+            const w = canvas.width / (window.devicePixelRatio || 1);
+            const h = canvas.height / (window.devicePixelRatio || 1);
+            canvasCtx.clearRect(0, 0, w, h);
+            canvasCtx.strokeStyle = '#1e293b';
+            canvasCtx.lineWidth = 2;
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(0, h / 2);
+            canvasCtx.lineTo(w, h / 2);
+            canvasCtx.stroke();
+        }
+
+        $('sourceSelect').addEventListener('change', () => {
+            const p = getSourceProfile();
+            if (p && p.defaultSynth) $('synthSelect').value = p.defaultSynth;
+        });
+        $('bpmInput').addEventListener('input', () => $('bpmValue').textContent = $('bpmInput').value);
+        $('noiseGateInput').addEventListener('input', () => $('noiseGateValue').textContent = parseFloat($('noiseGateInput').value).toFixed(3));
+
+        document.querySelectorAll('.quantize-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                selectedQuantize = parseInt(btn.dataset.quantize, 10);
+                document.querySelectorAll('.quantize-btn').forEach(b => {
+                    b.className = 'quantize-btn py-2 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 transition-all';
+                });
+                btn.className = 'quantize-btn py-2 rounded-lg text-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/50 transition-all';
+            });
+        });
+
+        $('resetOptionsBtn').addEventListener('click', () => {
+            $('sourceSelect').value = 'guitar';
+            $('micProfileSelect').value = 'flat';
+            $('bpmInput').value = 120;
+            $('bpmValue').textContent = '120';
+            $('metronomeToggle').checked = true;
+            $('noiseGateInput').value = 0.012;
+            $('noiseGateValue').textContent = '0.012';
+            $('pitchSnapSelect').value = 'on';
+            $('synthSelect').value = 'ks';
+            $('eqPresetSelect').value = 'preset_1';
+            document.querySelector('[data-quantize="8"]').click();
+            showToast('設定を初期値に戻しました');
+        });
+
+        async function ensureAudioContext() {
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+            }
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+        }
+
+        function playClick(isAccent = false) {
+            if (!audioCtx || !$('metronomeToggle').checked) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(isAccent ? 1000 : 750, audioCtx.currentTime);
+            gain.gain.setValueAtTime(isAccent ? 0.14 : 0.07, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.0001, audioCtx.currentTime + 0.05);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.05);
+
+            $('metronomeFlash').style.opacity = isAccent ? '0.8' : '0.4';
+            setTimeout(() => $('metronomeFlash').style.opacity = '0', 70);
+        }
+
+        function createMicInputChain(ctx, sourceNode, profileKey) {
+            if (profileKey === 'flat') return sourceNode;
+            const hpf = ctx.createBiquadFilter();
+            hpf.type = 'highpass';
+            hpf.frequency.value = profileKey === 'mobile_close' ? 110 : 75;
+
+            const lpf = ctx.createBiquadFilter();
+            lpf.type = 'lowpass';
+            lpf.frequency.value = profileKey === 'ext_if' ? 12000 : 4500;
+
+            const comp = ctx.createDynamicsCompressor();
+            comp.threshold.value = -18;
+            comp.ratio.value = 3;
+
+            sourceNode.connect(hpf);
+            hpf.connect(lpf);
+            lpf.connect(comp);
+            return comp;
+        }
+
+        function computeRms(buf) {
+            let sum = 0;
+            for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+            return Math.sqrt(sum / Math.max(1, buf.length));
+        }
+
+        function autoCorrelate(buf, sampleRate, rmsThreshold, profile = getSourceProfile()) {
+            const size = buf.length;
+            const rms = computeRms(buf);
+            if (rms < rmsThreshold) return -1;
+
+            const alpha = profile.lpfAlpha;
+            const filtered = new Float32Array(size);
+            filtered[0] = buf[0];
+            for (let i = 1; i < size; i++) {
+                filtered[i] = filtered[i - 1] + alpha * (buf[i] - filtered[i - 1]);
+            }
+
+            const minPeriod = Math.max(2, Math.floor(sampleRate / profile.maxHz));
+            const maxPeriod = Math.min(Math.floor(size / 2), Math.floor(sampleRate / profile.minHz));
+            if (minPeriod >= maxPeriod) return -1;
+
+            const scores = new Float32Array(maxPeriod + 1);
+            let bestOffset = -1;
+            let bestCorrelation = 0;
+
+            for (let offset = minPeriod; offset <= maxPeriod; offset++) {
+                let correlation = 0;
+                let energy1 = 0;
+                let energy2 = 0;
+                const limit = size - offset;
+                for (let i = 0; i < limit; i++) {
+                    const a = filtered[i];
+                    const b = filtered[i + offset];
+                    correlation += a * b;
+                    energy1 += a * a;
+                    energy2 += b * b;
+                }
+                const norm = Math.sqrt(energy1 * energy2);
+                const score = norm > 0 ? correlation / norm : 0;
+                scores[offset] = score;
+                if (score > bestCorrelation) {
+                    bestCorrelation = score;
+                    bestOffset = offset;
+                }
+            }
+
+            if (profile.octaveGuard && bestOffset > 0 && bestOffset * 2 <= maxPeriod) {
+                const subOffset = bestOffset * 2;
+                const subScore = scores[subOffset];
+                if (subScore > 0.80 && subScore >= bestCorrelation * profile.subRatio) {
+                    bestOffset = subOffset;
+                    bestCorrelation = subScore;
+                }
+            }
+
+            if (bestCorrelation > profile.corrMin && bestOffset > 0) {
+                let refinedOffset = bestOffset;
+                if (bestOffset > minPeriod && bestOffset < maxPeriod) {
+                    const s0 = scores[bestOffset - 1];
+                    const s1 = scores[bestOffset];
+                    const s2 = scores[bestOffset + 1];
+                    const denom = (s0 - 2 * s1 + s2);
+                    if (Math.abs(denom) > 1e-6) {
+                        const delta = 0.5 * (s0 - s2) / denom;
+                        if (Math.abs(delta) < 1) refinedOffset = bestOffset + delta;
+                    }
+                }
+                return sampleRate / refinedOffset;
+            }
+            return -1;
+        }
+
+        function drawLiveVisualizer() {
+            if (!isRecording || !analyser) return;
+            animationFrameId = requestAnimationFrame(drawLiveVisualizer);
+
+            const bufferLength = analyser.fftSize;
+            const dataArray = new Float32Array(bufferLength);
+            analyser.getFloatTimeDomainData(dataArray);
+
+            const w = canvas.width / (window.devicePixelRatio || 1);
+            const h = canvas.height / (window.devicePixelRatio || 1);
+            canvasCtx.clearRect(0, 0, w, h);
+            canvasCtx.lineWidth = 2;
+            canvasCtx.strokeStyle = '#38bdf8';
+            canvasCtx.beginPath();
+
+            const sliceWidth = w / bufferLength;
+            let x = 0;
+            for (let i = 0; i < bufferLength; i++) {
+                const v = dataArray[i] * 2.5;
+                const y = (h / 2) + (v * h / 2);
+                if (i === 0) canvasCtx.moveTo(x, y);
+                else canvasCtx.lineTo(x, y);
+                x += sliceWidth;
+            }
+            canvasCtx.stroke();
+
+            const now = performance.now();
+            if (now - lastPitchCheckTime > 120) {
+                lastPitchCheckTime = now;
+                const profile = getSourceProfile();
+                const threshold = Math.min(0.008, parseFloat($('noiseGateInput').value));
+                const freq = autoCorrelate(dataArray, audioCtx.sampleRate, threshold, profile);
+                if (freq >= profile.minHz && freq <= profile.maxHz) {
+                    $('noteOverlay').textContent = midiToName(freqToMidi(freq));
+                } else {
+                    $('noteOverlay').textContent = '--';
+                }
+            }
+        }
+
+        $('recordBtn').addEventListener('click', async () => {
+            if (!isRecording) await startRecording();
+            else stopRecording();
+        });
+
+        async function startRecording() {
+            try {
+                await ensureAudioContext();
+                micStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: false,
+                        noiseSuppression: false,
+                        autoGainControl: false
+                    }
+                });
+
+                const source = audioCtx.createMediaStreamSource(micStream);
+                const conditioned = createMicInputChain(audioCtx, source, $('micProfileSelect').value);
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 2048;
+                conditioned.connect(analyser);
+
+                audioChunks = [];
+                mediaRecorder = new MediaRecorder(micStream);
+                mediaRecorder.ondataavailable = (e) => {
+                    if (e.data.size > 0) audioChunks.push(e.data);
+                };
+                mediaRecorder.onstop = async () => {
+                    const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType });
+                    const arrayBuffer = await blob.arrayBuffer();
+                    recordedBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+                    $('convertBtn').disabled = false;
+                    $('hintText').textContent = '「補正して音源に変換」ボタンを押してください';
+                    $('statusBadge').textContent = '録音完了';
+                    $('statusBadge').className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/30';
+                    drawWaveformPreview(recordedBuffer, '#64748b');
+                };
+
+                mediaRecorder.start();
+                isRecording = true;
+                startTime = Date.now();
+                lastPitchCheckTime = 0;
+                $('outputCard').classList.add('hidden');
+                $('convertBtn').disabled = true;
+
+                $('recordBtn').classList.add('pulse-ring', 'bg-slate-800');
+                $('recordBtn').classList.remove('bg-red-500');
+                $('recordIcon').setAttribute('data-lucide', 'square');
+                lucide.createIcons();
+                $('indicatorDot').className = 'w-2 h-2 rounded-full bg-red-500 animate-pulse';
+                $('visualizerLabel').textContent = '録音中...';
+                $('statusBadge').textContent = '録音中';
+                $('statusBadge').className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-red-500/20 text-red-400 border border-red-500/30';
+
+                timerInterval = setInterval(() => {
+                    const elapsed = (Date.now() - startTime) / 1000;
+                    const mins = Math.floor(elapsed / 60).toString().padStart(2, '0');
+                    const secs = (elapsed % 60).toFixed(1).padStart(4, '0');
+                    $('timerDisplay').textContent = `${mins}:${secs}`;
+                }, 100);
+
+                const bpm = parseInt($('bpmInput').value, 10);
+                const beatMs = (60 / bpm) * 1000;
+                let beatCount = 0;
+                playClick(true);
+                metronomeInterval = setInterval(() => {
+                    beatCount++;
+                    playClick(beatCount % 4 === 0);
+                }, beatMs);
+
+                drawLiveVisualizer();
+            } catch (err) {
+                console.error(err);
+                showToast('マイクへのアクセスが許可されていません');
+            }
+        }
+
+        function stopRecording() {
+            isRecording = false;
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+            if (micStream) micStream.getTracks().forEach(t => t.stop());
+            clearInterval(timerInterval);
+            clearInterval(metronomeInterval);
+            cancelAnimationFrame(animationFrameId);
+
+            $('recordBtn').classList.remove('pulse-ring', 'bg-slate-800');
+            $('recordBtn').classList.add('bg-red-500');
+            $('recordIcon').setAttribute('data-lucide', 'mic');
+            lucide.createIcons();
+            $('indicatorDot').className = 'w-2 h-2 rounded-full bg-sky-400';
+            $('visualizerLabel').textContent = '録音データ取得済み';
+            $('noteOverlay').textContent = '--';
+        }
+
+        function drawWaveformPreview(buffer, color) {
+            const data = buffer.getChannelData(0);
+            const w = canvas.width / (window.devicePixelRatio || 1);
+            const h = canvas.height / (window.devicePixelRatio || 1);
+            canvasCtx.clearRect(0, 0, w, h);
+
+            const step = Math.max(1, Math.ceil(data.length / w));
+            const amp = h / 2;
+            canvasCtx.fillStyle = color;
+
+            for (let i = 0; i < w; i++) {
+                let min = 1.0, max = -1.0;
+                for (let j = 0; j < step; j++) {
+                    const d = data[(i * step) + j];
+                    if (d < min) min = d;
+                    if (d > max) max = d;
+                }
+                canvasCtx.fillRect(i, (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
+            }
+        }
+
+        function medianFilter(values, win) {
+            const half = Math.floor(win / 2);
+            return values.map((v, idx) => {
+                if (v === null) return null;
+                const slice = [];
+                for (let k = -half; k <= half; k++) {
+                    const cand = values[idx + k];
+                    if (cand !== null && cand !== undefined) slice.push(cand);
+                }
+                if (slice.length === 0) return null;
+                slice.sort((a, b) => a - b);
+                return slice[Math.floor(slice.length / 2)];
+            });
+        }
+
+        function analyzeNotes(buffer) {
+            const sr = buffer.sampleRate;
+            const raw = buffer.getChannelData(0);
+            const sourceKey = $('sourceSelect').value;
+            const profile = getSourceProfile();
+            const gate = parseFloat($('noiseGateInput').value);
+            const bpm = parseInt($('bpmInput').value, 10);
+
+            let peak = 0;
+            for (let i = 0; i < raw.length; i++) {
+                const a = Math.abs(raw[i]);
+                if (a > peak) peak = a;
+            }
+            const gain = peak > 0.001 ? Math.min(6, 0.9 / peak) : 1;
+            const data = new Float32Array(raw.length);
+            for (let i = 0; i < raw.length; i++) data[i] = raw[i] * gain;
+
+            const frameSize = 2048;
+            const hopSize = (sourceKey === 'piano' || sourceKey === 'arpeggio') ? 512 : 1024;
+            const times = [];
+            const midisRaw = [];
+            const rmsList = [];
+
+            for (let i = 0; i + frameSize < data.length; i += hopSize) {
+                const frame = data.subarray(i, i + frameSize);
+                const rms = computeRms(frame);
+                const freq = autoCorrelate(frame, sr, gate * 0.75, profile);
+                times.push(i / sr);
+                rmsList.push(rms);
+                midisRaw.push(freq > 0 ? freqToMidi(freq) : null);
+            }
+
+            const midisSmoothed = medianFilter(midisRaw, profile.medianWin);
+            const hopSec = hopSize / sr;
+            const notes = [];
+            let cur = null;
+
+            for (let i = 0; i < midisSmoothed.length; i++) {
+                const m = midisSmoothed[i];
+                const t = times[i];
+                const prevRms = i > 0 ? rmsList[i - 1] : 0;
+                const isOnset = profile.onsetSplit && cur && prevRms > 1e-5 && (rmsList[i] / prevRms) >= profile.onsetRatio;
+
+                if (m !== null) {
+                    const rounded = Math.round(m);
+                    if (cur && cur.midi === rounded && !isOnset) {
+                        cur.end = t + hopSec;
+                    } else {
+                        if (cur && (cur.end - cur.start) >= profile.minNoteSec) notes.push(cur);
+                        cur = { midi: rounded, start: t, end: t + hopSec };
+                    }
+                } else if (cur) {
+                    if ((cur.end - cur.start) >= profile.minNoteSec) notes.push(cur);
+                    cur = null;
+                }
+            }
+            if (cur && (cur.end - cur.start) >= profile.minNoteSec) notes.push(cur);
+
+            const merged = [];
+            for (const n of notes) {
+                const prev = merged[merged.length - 1];
+                if (profile.mergeGapSec > 0 && prev && prev.midi === n.midi && (n.start - prev.end) < profile.mergeGapSec) {
+                    prev.end = n.end;
+                } else {
+                    merged.push({ ...n });
+                }
+            }
+
+            if (selectedQuantize === 0) return merged;
+            const gridSec = (60 / bpm) * (4 / selectedQuantize);
+            return merged.map(n => {
+                const start = Math.round(n.start / gridSec) * gridSec;
+                const rawEnd = Math.round(n.end / gridSec) * gridSec;
+                const minEnd = start + gridSec * profile.quantizeStretch;
+                const end = (sourceKey === 'piano' || sourceKey === 'arpeggio')
+                    ? Math.max(start + profile.minNoteSec, Math.min(rawEnd, minEnd))
+                    : Math.max(minEnd, rawEnd);
+                return { ...n, start, end };
+            });
+        }
+
+        function renderKarplusStrongNote(ctx, freq, startTime, duration, spec, dest) {
+            const sr = ctx.sampleRate;
+            const safeFreq = Math.max(55, Math.min(2400, freq));
+            const safeStart = Math.max(0, startTime);
+            const safeDur = Math.max(0.06, duration);
+            const length = Math.max(16, Math.floor((safeDur + 0.5) * sr));
+            const buf = ctx.createBuffer(1, length, sr);
+            const data = buf.getChannelData(0);
+
+            const period = Math.max(2, Math.round(sr / safeFreq));
+            const ring = new Float32Array(period);
+            const noiseAmp = 0.4 + (spec.pickNoise / 100) * 0.6;
+            for (let i = 0; i < period; i++) ring[i] = (Math.random() * 2 - 1) * noiseAmp;
+
+            const damping = 0.991 + (spec.resonance / 100) * 0.006;
+            const bright = 0.45 + (spec.brightness / 100) * 0.15;
+
+            let idx = 0;
+            for (let i = 0; i < length; i++) {
+                const cur = ring[idx];
+                const next = ring[(idx + 1) % period];
+                ring[idx] = damping * (bright * cur + (1 - bright) * next);
+                data[i] = cur;
+                idx = (idx + 1) % period;
+            }
+
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+
+            const gain = ctx.createGain();
+            const fade = Math.min(RETRIGGER_FADE_SEC, safeDur * 0.35);
+            const peakAt = safeStart + Math.min(0.005, safeDur * 0.25);
+            const holdAt = Math.max(peakAt + 0.004, safeStart + safeDur);
+            const endAt = Math.max(holdAt + 0.04, safeStart + safeDur + fade + 0.12);
+
+            gain.gain.setValueAtTime(0.0001, safeStart);
+            gain.gain.linearRampToValueAtTime(0.75, peakAt);
+            gain.gain.setValueAtTime(0.75, holdAt);
+            gain.gain.linearRampToValueAtTime(0.0001, endAt);
+
+            src.connect(gain);
+            gain.connect(dest);
+            src.start(safeStart);
+            src.stop(endAt);
+        }
+
+        function renderSynthNote(ctx, type, freq, startTime, duration, dest, tailSec = 0.08) {
+            const safeFreq = Math.max(40, Math.min(4200, freq));
+            const safeStart = Math.max(0, startTime);
+            const safeDur = Math.max(0.06, duration);
+
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            const filter = ctx.createBiquadFilter();
+
+            let attack = 0.012;
+            let peak = 0.35;
+            let fadeCap = RETRIGGER_FADE_SEC;
+
+            if (type === 'bass') {
+                osc.type = 'triangle';
+                filter.type = 'lowpass';
+                filter.frequency.value = Math.max(220, Math.min(1400, safeFreq * 4));
+                attack = 0.006;
+                peak = 0.52;
+            } else if (type === 'piano') {
+                osc.type = 'triangle';
+                filter.type = 'lowpass';
+                const fStart = Math.max(600, Math.min(8000, safeFreq * 6));
+                const fEnd = Math.max(250, Math.min(2600, safeFreq * 2));
+                filter.frequency.setValueAtTime(fStart, safeStart);
+                filter.frequency.exponentialRampToValueAtTime(fEnd, safeStart + Math.min(0.25, safeDur + 0.04));
+                attack = 0.003;
+                peak = 0.45;
+                fadeCap = 0.008;
+            } else if (type === 'voice') {
+                osc.type = 'sawtooth';
+                filter.type = 'bandpass';
+                filter.frequency.value = Math.max(350, Math.min(3600, safeFreq * 2.2));
+                filter.Q.value = 1.6;
+                attack = 0.025;
+                peak = 0.45;
+            } else if (type === 'whistle') {
+                osc.type = 'sine';
+                filter.type = 'lowpass';
+                filter.frequency.value = Math.max(1200, Math.min(9000, safeFreq * 2.5));
+                attack = 0.02;
+                peak = 0.38;
+            } else if (type === 'strings') {
+                osc.type = 'sawtooth';
+                filter.type = 'lowpass';
+                filter.frequency.value = Math.max(800, Math.min(6000, safeFreq * 4));
+                attack = 0.05;
+                peak = 0.34;
+            } else if (type === 'brass') {
+                osc.type = 'sawtooth';
+                filter.type = 'lowpass';
+                const fStart = Math.max(400, Math.min(2200, safeFreq * 2.5));
+                const fEnd = Math.max(900, Math.min(6000, safeFreq * 5));
+                filter.frequency.setValueAtTime(fStart, safeStart);
+                filter.frequency.linearRampToValueAtTime(fEnd, safeStart + Math.min(0.18, safeDur * 0.5));
+                attack = 0.025;
+                peak = 0.34;
+            } else if (type === 'clean') {
+                osc.type = 'triangle';
+                filter.type = 'lowpass';
+                filter.frequency.value = Math.max(700, Math.min(5000, safeFreq * 4));
+            } else if (type === 'lead') {
+                osc.type = 'sawtooth';
+                filter.type = 'lowpass';
+                filter.frequency.value = Math.max(900, Math.min(7000, safeFreq * 5));
+            } else {
+                osc.type = 'sine';
+                filter.type = 'lowpass';
+                filter.frequency.value = Math.max(800, Math.min(6000, safeFreq * 4));
+            }
+
+            osc.frequency.setValueAtTime(safeFreq, safeStart);
+
+            const fade = Math.min(fadeCap, safeDur * 0.25);
+            const peakTime = safeStart + Math.min(attack, Math.max(0.004, safeDur * 0.3));
+            const sustainEnd = Math.max(peakTime + 0.01, safeStart + safeDur - fade);
+            const stopAt = Math.max(sustainEnd + 0.02, safeStart + safeDur + fade + tailSec);
+
+            gain.gain.setValueAtTime(0.0001, safeStart);
+            gain.gain.linearRampToValueAtTime(peak, peakTime);
+            gain.gain.setValueAtTime(peak, sustainEnd);
+            gain.gain.linearRampToValueAtTime(0.0001, stopAt);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(dest);
+
+            osc.start(safeStart);
+            osc.stop(stopAt);
+        }
+
+        function renderNotesTimeline(notes) {
+            const w = canvas.width / (window.devicePixelRatio || 1);
+            const h = canvas.height / (window.devicePixelRatio || 1);
+            canvasCtx.clearRect(0, 0, w, h);
+
+            if (!notes.length || !recordedBuffer) return;
+            const totalDuration = Math.max(recordedBuffer.duration, ...notes.map(n => n.end));
+            const minMidi = Math.min(...notes.map(n => n.midi)) - 2;
+            const maxMidi = Math.max(...notes.map(n => n.midi)) + 2;
+            const range = Math.max(12, maxMidi - minMidi);
+
+            canvasCtx.strokeStyle = '#1e293b';
+            canvasCtx.lineWidth = 1;
+            for (let i = 1; i < 4; i++) {
+                const y = (h / 4) * i;
+                canvasCtx.beginPath();
+                canvasCtx.moveTo(0, y);
+                canvasCtx.lineTo(w, y);
+                canvasCtx.stroke();
+            }
+
+            notes.forEach(n => {
+                const x = (n.start / totalDuration) * w;
+                const width = Math.max(4, ((n.end - n.start) / totalDuration) * w);
+                const y = h - (((n.midi - minMidi) / range) * h);
+                canvasCtx.fillStyle = '#38bdf8';
+                canvasCtx.beginPath();
+                canvasCtx.roundRect(x, y - 5, width, 10, 4);
+                canvasCtx.fill();
+            });
+        }
+
+        async function convertToAudio() {
+            if (!recordedBuffer) return;
+            $('convertBtn').disabled = true;
+            $('statusText').textContent = 'ピッチ解析・クオンタイズ・音源レンダリング中...';
+
+            detectedNotes = analyzeNotes(recordedBuffer);
+            renderNotesTimeline(detectedNotes);
+
+            if (detectedNotes.length === 0) {
+                $('convertBtn').disabled = false;
+                $('statusText').textContent = '有効な音が検出されませんでした';
+                showToast('ノイズ除去ゲートを下げて再試行してください');
+                return;
+            }
+
+            const sr = recordedBuffer.sampleRate;
+            const profile = getSourceProfile();
+            const totalSec = Math.max(
+                recordedBuffer.duration,
+                detectedNotes.reduce((m, n) => Math.max(m, n.end + profile.tailSec + 0.2), 1.0)
+            );
+
+            const offline = new OfflineAudioContext(1, Math.ceil(totalSec * sr), sr);
+            const eq = AUDIO_PRESETS[$('eqPresetSelect').value] || AUDIO_PRESETS.preset_1;
+
+            const mudFilter = offline.createBiquadFilter();
+            mudFilter.type = 'peaking';
+            mudFilter.frequency.value = 320;
+            mudFilter.Q.value = 1.2;
+            mudFilter.gain.value = eq.mudCut;
+
+            const trebleFilter = offline.createBiquadFilter();
+            trebleFilter.type = 'highshelf';
+            trebleFilter.frequency.value = 4200;
+            trebleFilter.gain.value = eq.trebleBoost;
+
+            const masterGain = offline.createGain();
+            masterGain.gain.value = (eq.gainPct / 100) * 0.85;
+
+            mudFilter.connect(trebleFilter);
+            trebleFilter.connect(masterGain);
+            masterGain.connect(offline.destination);
+
+            const synthType = $('synthSelect').value;
+            const sourceKey = $('sourceSelect').value;
+            const octOffset = getSynthOctaveOffset(synthType, sourceKey);
+            const snapPitch = $('pitchSnapSelect').value === 'on';
+
+            for (const n of detectedNotes) {
+                const midi = snapPitch ? Math.round(n.midi + octOffset) : (n.midi + octOffset);
+                const freq = midiToFreq(midi);
+                const dur = Math.max(0.06, n.end - n.start);
+                if (synthType === 'ks') {
+                    renderKarplusStrongNote(offline, freq, n.start, dur, midiToStringSpec(midi), mudFilter);
+                } else {
+                    renderSynthNote(offline, synthType, freq, n.start, dur, mudFilter, profile.tailSec);
+                }
+            }
+
+            synthBuffer = await offline.startRendering();
+            const wavBlob = audioBufferToWav(synthBuffer);
+
+            if (currentAudioUrl) {
+                URL.revokeObjectURL(currentAudioUrl);
+            }
+            currentAudioUrl = URL.createObjectURL(wavBlob);
+            $('audioPlayer').src = currentAudioUrl;
+            $('audioPlayer').load();
+
+            $('convertBtn').disabled = false;
+            $('playSynthBtn').disabled = false;
+            $('downloadBtn').disabled = false;
+            $('detectedNotesCount').textContent = `${detectedNotes.length} 音検出`;
+            $('outputCard').classList.remove('hidden');
+            $('statusBadge').textContent = '変換完了';
+            $('statusBadge').className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+            $('statusText').textContent = `変換完了（${detectedNotes.length}音検出）`;
+            showToast('音源への変換が完了しました！');
+        }
+
+        $('convertBtn').addEventListener('click', convertToAudio);
+
+        async function playBuffer(buf) {
+            if (!buf) return;
+            $('audioPlayer').pause();
+            if (activeSource) {
+                try { activeSource.stop(); } catch (_) {}
+            }
+            await ensureAudioContext();
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+            src.connect(audioCtx.destination);
+            src.start();
+            activeSource = src;
+        }
+
+        $('playSynthBtn').addEventListener('click', () => playBuffer(synthBuffer));
+
+        function audioBufferToWav(buffer) {
+            const numOfChan = buffer.numberOfChannels;
+            const length = buffer.length * numOfChan * 2 + 44;
+            const out = new ArrayBuffer(length);
+            const view = new DataView(out);
+            const channels = [];
+            let sample, offset = 0, pos = 0;
+
+            const setUint16 = (d) => { view.setUint16(pos, d, true); pos += 2; };
+            const setUint32 = (d) => { view.setUint32(pos, d, true); pos += 4; };
+
+            setUint32(0x46464952);
+            setUint32(length - 8);
+            setUint32(0x45564157);
+            setUint32(0x20746d66);
+            setUint32(16);
+            setUint16(1);
+            setUint16(numOfChan);
+            setUint32(buffer.sampleRate);
+            setUint32(buffer.sampleRate * 2 * numOfChan);
+            setUint16(numOfChan * 2);
+            setUint16(16);
+            setUint32(0x61746164);
+            setUint32(length - pos - 4);
+
+            for (let i = 0; i < numOfChan; i++) channels.push(buffer.getChannelData(i));
+            while (pos < length) {
+                for (let i = 0; i < numOfChan; i++) {
+                    sample = Math.max(-1, Math.min(1, channels[i][offset]));
+                    sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767) | 0;
+                    view.setInt16(pos, sample, true);
+                    pos += 2;
+                }
+                offset++;
+            }
+            return new Blob([out], { type: 'audio/wav' });
+        }
+
+        $('downloadBtn').addEventListener('click', () => {
+            if (!synthBuffer) return;
+            const blob = audioBufferToWav(synthBuffer);
+            const url = URL.createObjectURL(blob);
+            const slug = (getSourceProfile() && getSourceProfile().fileSlug) || 'audio';
+            const synth = $('synthSelect').value;
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `guitar2synth_${slug}_${synth}.wav`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 150);
+            showToast('WAVファイルを保存しました');
+        });
+    </script>
+</body>
+</html>
